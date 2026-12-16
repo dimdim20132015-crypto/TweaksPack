@@ -1,0 +1,55 @@
+name: Build All 3 Tweaks
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ldid and dpkg
+        run: brew install ldid dpkg
+
+      - name: Setup Theos and SDK
+        run: |
+          GH="https://github.com"
+          git clone --recursive "$GH/theos/theos.git" "$HOME/theos"
+          git clone --depth 1 "$GH/theos/sdks.git" "$HOME/sdks"
+          mkdir -p "$HOME/theos/sdks"
+          cp -R "$HOME/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
+
+      - name: Build all 3 DEB packages
+        run: |
+          export THEOS="$HOME/theos"
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$THEOS/bin:$PATH"
+          SDK_PATH="$HOME/theos/sdks/iPhoneOS16.5.sdk"
+          mkdir -p all_debs
+
+          for zipfile in *.zip; do
+            echo "=== Building $zipfile ==="
+            rm -rf work
+            unzip -o "$zipfile" -d work
+            PROJ_DIR=$(find work -maxdepth 2 -name "Makefile" -exec dirname {} \; | head -n 1)
+            cd "$PROJ_DIR"
+
+            find . -name "Makefile" -exec sed -i '' -E "s|-F[^ ]+PrivateFrameworks||g" {} +
+            export ADDITIONAL_LDFLAGS="-F$SDK_PATH/System/Library/PrivateFrameworks"
+            export ADDITIONAL_CFLAGS="-fobjc-arc -Wno-error -Wno-deprecated-declarations"
+
+            make clean package FINALPACKAGE=1 THEOS="$HOME/theos"
+            cp packages/*.deb "$GITHUB_WORKSPACE/all_debs/"
+            cd "$GITHUB_WORKSPACE"
+          done
+
+          ls -lh all_debs/
+
+      - name: Upload All DEBs
+        uses: actions/upload-artifact@v4
+        with:
+          name: All-3-Tweaks-deb
+          path: all_debs/*.deb
